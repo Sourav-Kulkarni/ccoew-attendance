@@ -62,7 +62,9 @@ function home() {
       el('small', {}, d ? `✓ ${countPresent(d)}/${d.rolls.length} today` : `${c.rolls.length} students`));
   });
   app.replaceChildren(
-    el('header', {}, el('h1', {}, 'Courses')),
+    el('header', {}, el('h1', {}, 'Courses'),
+      ...(db.courses.some(c => Object.keys(c.days).length)
+        ? [el('button', { className: 'link', onclick: () => shareCsv('attendance', allCsv()) }, 'Export all')] : [])),
     el('main', {}, ...(list.length ? list : [el('p', { className: 'empty' }, 'Add your first course to begin.')])),
     el('div', { className: 'foot' }, el('button', { className: 'main wide', onclick: () => go('new') }, 'Add course')));
 }
@@ -139,7 +141,7 @@ function edit(c) {
   }, el('label', {}, 'Course name', name), el('label', {}, 'Roll numbers (ranges are fine)', rolls));
 
   const extra = c ? [
-    el('button', { className: 'link', onclick: () => exportCsv(c) }, 'Export CSV'),
+    el('button', { className: 'link', onclick: () => shareCsv(c.name, toCsv(c)) }, 'Export CSV'),
     el('button', { className: 'link danger', onclick: () => {
       if (!confirm(`Delete ${c.name} and all its attendance?`)) return;
       db.courses = db.courses.filter(x => x !== c); save(); go('');
@@ -153,17 +155,26 @@ function edit(c) {
   app.querySelector('.foot button').setAttribute('form', 'f');
 }
 
+const csv = rows => rows.map(row => row.map(s =>
+  /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s).join(',')).join('\r\n');
+
+// Every course and every day, one line per student per day.
+function allCsv() {
+  return csv([['Course', 'Date', 'Roll', 'Status'], ...db.courses.flatMap(c =>
+    Object.keys(c.days).sort().flatMap(d => c.days[d].rolls.map(r =>
+      [c.name, d, r, isPresent(c.days[d], r) ? 'P' : 'A'])))]);
+}
+
+// One course as a register: students down, dates across.
 function toCsv(c) {
   const dates = Object.keys(c.days).sort();
   const all = [...new Set([...c.rolls, ...dates.flatMap(d => c.days[d].rolls)])];
-  const q = s => /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  return [['Roll', ...dates], ...all.map(r => [r, ...dates.map(d =>
-    c.days[d].rolls.includes(r) ? (isPresent(c.days[d], r) ? 'P' : 'A') : '')])]
-    .map(row => row.map(q).join(',')).join('\r\n');
+  return csv([['Roll', ...dates], ...all.map(r => [r, ...dates.map(d =>
+    c.days[d].rolls.includes(r) ? (isPresent(c.days[d], r) ? 'P' : 'A') : '')])]);
 }
 
-async function exportCsv(c) {
-  const file = new File([toCsv(c)], `${c.name.replace(/[^\w-]+/g, '_')}_${today()}.csv`, { type: 'text/csv' });
+async function shareCsv(name, text) {
+  const file = new File([text], `${name.replace(/[^\w-]+/g, '_')}_${today()}.csv`, { type: 'text/csv' });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try { return await navigator.share({ files: [file] }); }
     catch (e) { if (e.name === 'AbortError') return; }
